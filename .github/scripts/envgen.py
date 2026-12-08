@@ -103,7 +103,10 @@ CONNECT_GOVERNED = {"databricks-sdk", "grpcio", "grpcio-status"}
 # would give); at or above the floor the normal pin is kept.
 #
 # grpcio 1.84.1 requires Python >= 3.10. No Python 3.9 environment pins grpcio today.
-SECURITY_FLOOR = {"grpcio": "1.84.1"}
+# certifi 2026.10.19 is the first release without emSign ECC Root CA - G3. 2026.10.23
+# also drops emSign Root CA - C1 and ECC Root CA - C3, which 2026.10.19 kept. Requires
+# Python >= 3.7.
+SECURITY_FLOOR = {"grpcio": "1.84.1", "certifi": "2026.10.23"}
 
 # Floors that a SECURITY_FLOOR release itself requires, so runtimes listing an older
 # version stay resolvable. grpcio 1.84.1 requires typing-extensions~=4.12, and DBR

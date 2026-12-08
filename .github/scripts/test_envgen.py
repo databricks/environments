@@ -124,6 +124,16 @@ class SecurityFloorTest(unittest.TestCase):
         self.assertEqual(req("typing-extensions", "4.11.0"), "typing-extensions>=4.12,<5")
         self.assertEqual(req("typing-extensions", "4.12.2"), "typing-extensions~=4.12.2")
 
+    def test_certifi_below_floor_raised(self):
+        # certifi releases before 2026.10.23 still bundle emSign roots that the eMudhra
+        # CA compromise made untrusted, so every runtime's certifi pin is raised.
+        for v in ("2021.10.8", "2025.4.26", "2026.10.19"):
+            self.assertEqual(req("certifi", v), "certifi>=2026.10.23,<2027", v)
+
+    def test_certifi_at_or_above_floor_unchanged(self):
+        self.assertEqual(req("certifi", "2026.10.23"), "certifi~=2026.10.23")
+        self.assertEqual(req("certifi", "2026.11.20"), "certifi~=2026.11.20")
+
     def test_floor_reaches_both_artifacts(self):
         pkgs = {"grpcio": "1.67.0", "grpcio-status": "1.67.0"}
         for out in (build_pyproject(pkgs, "serverless-v4", "3.12.3"),
