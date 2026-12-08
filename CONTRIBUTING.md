@@ -23,7 +23,9 @@ merges that PR.
 
 **Please do not hand-edit files under `python/`** — changes there will be
 overwritten by the next sync. If a generated artifact is wrong, the fix belongs
-in the generator, not the output.
+in the generator, not the output. The one exception is the
+[hand-maintained folders](#hand-maintained-folders) below, which sync no longer
+writes.
 
 ## Making a change
 
@@ -55,10 +57,35 @@ Use `--check` to verify your change produces the expected tree, and `--manifest`
 to compare two trees byte-for-byte (regenerate on a fresh checkout, then diff the
 manifests to confirm reproducibility).
 
+## Hand-maintained folders
+
+These 15 folders are published but no longer generated (end-of-support lines and
+the DBR 18 umbrella; see the [README](README.md#hand-maintained-folders) for why).
+`sync.py` does not write them, and `sync.py --check` does not report drift in them:
+
+- `python/dbr/13.3.x-scala2.12`, `13.3.x-cpu-ml-scala2.12`, `13.3.x-gpu-ml-scala2.12`
+- `python/dbr/18.0.x-*`, `18.1.x-*`, `18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
+  `gpu-ml-scala2.13` each)
+- `python/dbr/18.x-scala2.13`, `18.x-cpu-ml-scala2.13`, `18.x-gpu-ml-scala2.13`
+
+If your generator change alters a pin in every environment that lists the package
+(for example a new `SECURITY_FLOOR` entry), update these folders too:
+
+1. Regenerate with `python .github/scripts/sync.py`, and note the line it changed
+   in the generated folders.
+2. Make the same change in both `pyproject.toml` and `constraints.txt` of each
+   folder above that lists the package. Use the line `req()` in
+   `.github/scripts/envgen.py` renders for that folder's version, so it matches
+   what the generator would write.
+3. Search for the old line (for example `rg 'certifi~=' python`) to confirm no
+   folder still has it, and say in the PR which hand-maintained folders you edited.
+
 ## Opening a pull request
 
 1. Make your change to the generator (or docs) and regenerate any affected
    artifacts with `python .github/scripts/sync.py`.
-2. Confirm `python .github/scripts/sync.py --check` is clean.
+2. Confirm `python .github/scripts/sync.py --check` is clean. It does not cover the
+   [hand-maintained folders](#hand-maintained-folders), so if your change should
+   reach them, update them as described above.
 3. Open a pull request against `main`. CI and a maintainer review are required
    before merge.

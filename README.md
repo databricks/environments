@@ -46,7 +46,8 @@ serverless), so resolving a target to its artifact is a deterministic lookup.
 - **`pyproject.toml`** (uv / Poetry) — `requires-python`, the `databricks-connect`
   pin in `[dependency-groups].dev` (installed by default under `uv sync`), and the
   full pinned set in `[tool.uv].constraint-dependencies`.
-- **`constraints.txt`** (pip / conda) — flat `name~=version` pins, consumed via
+- **`constraints.txt`** (pip / conda) — flat `name~=version` pins (except the
+  [security floors](#what-is-intentionally-not-included)), consumed via
   `PIP_CONSTRAINT` or `-c constraints.txt`. Does **not** list `databricks-connect`,
   so the pip path is constraints-only unless DB Connect is installed explicitly.
 
@@ -88,8 +89,18 @@ stay resolvable. Applied to **both** `pyproject.toml` and `constraints.txt`:
   already ship pandas 2.x. The drop is version-gated to the `1.5.x` pin, so if one of
   these runtimes is ever re-pinned to a cp312-wheel 2.x it keeps its pin.
 
-The exact lists live in `DROP` / `DROP_PREFIX` / `DROP_BY_ENV` and `_filtered()` /
-`req()` in `.github/scripts/envgen.py`.
+- **Security floors** (raised, not dropped) — a package whose listed version is
+  known to be insecure is pinned to a minimum release instead of the runtime's
+  version, so the local environment can be newer than the cluster for that package.
+  Today this is `grpcio>=1.84.1,<2` and `certifi>=2026.10.23`: releases below those
+  bundle CA roots that trust the compromised eMudhra intermediates. grpcio 1.84.1
+  also needs `typing-extensions>=4.12,<5`. A runtime already at or above a floor
+  keeps its normal pin, except certifi: as a CA bundle it is always pinned to
+  `>=` its version with no upper bound, so later root removals are never shut out.
+
+The exact lists live in `DROP` / `DROP_PREFIX` / `DROP_BY_ENV`, `SECURITY_FLOOR` /
+`FLOOR_DEPENDENCIES` / `TRUST_STORES`, and `_filtered()` / `req()` in
+`.github/scripts/envgen.py`.
 
 ## How it stays in sync
 
@@ -98,7 +109,24 @@ maintains this repo. Weekly (and on-demand via *Run workflow*) it runs `.github/
 to regenerate every environment from the release notes, reconciles against what's
 committed, and **opens a PR** when an environment drifts or a new version appears. A
 maintainer reviews and merges that PR — the deliberate human gate, since docs parsing
-is best-effort. Nobody hand-edits the `python/` artifacts.
+is best-effort. Apart from the folders below, nobody hand-edits the `python/` artifacts.
+
+### Hand-maintained folders
+
+`sync.py` only writes folders; it never deletes or checks one it no longer generates.
+These 15 folders are still published but no longer generated, so `sync.py` neither
+updates them nor reports drift in them:
+
+- `dbr/13.3.x-scala2.12`, `dbr/13.3.x-cpu-ml-scala2.12`, `dbr/13.3.x-gpu-ml-scala2.12`
+  — DBR 13.3 is end-of-support and not in `DBR_EOS_PUBLISH`.
+- `dbr/18.0.x-*`, `dbr/18.1.x-*`, `dbr/18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
+  `gpu-ml-scala2.13` each) — their release-notes pages are marked end-of-support.
+- `dbr/18.x-scala2.13`, `dbr/18.x-cpu-ml-scala2.13`, `dbr/18.x-gpu-ml-scala2.13` — the
+  umbrella is generated from the newest live 18 point release, and none is live.
+
+When a generator change should reach every environment (for example a new
+`SECURITY_FLOOR` entry), apply it to these folders by hand. See
+[CONTRIBUTING.md](CONTRIBUTING.md#hand-maintained-folders) for the steps.
 
 `.github/scripts/sync.py` does the regeneration + reconciliation:
 

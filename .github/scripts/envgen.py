@@ -13,8 +13,9 @@ a developer machine:
                          governs their versions and can require outside the runtime's
                          patch line. See ``req`` (CONNECT_GOVERNED) / issues #16,#19,#20.
   * Security floors    - a package whose runtime version is below its minimum safe
-                         version is pinned to ``>=FLOOR,<NEXT_MAJOR`` instead. See
-                         SECURITY_FLOOR.
+                         version is pinned to ``>=FLOOR,<NEXT_MAJOR`` instead. A
+                         CA bundle (TRUST_STORES) is pinned to ``>=VERSION`` with
+                         no upper bound. See SECURITY_FLOOR.
   * databricks-connect - pinned to ``~=MAJOR.MINOR.0`` and emitted into
                          ``[dependency-groups].dev`` of the pyproject (installed by
                          default under uv); omitted from constraints.txt so the pip
@@ -99,8 +100,8 @@ DROP_BY_ENV = {
 CONNECT_GOVERNED = {"databricks-sdk", "grpcio", "grpcio-status"}
 
 # Minimum versions required for security, whatever the runtime lists. A runtime
-# version below the floor is pinned to ``>=FLOOR,<NEXT_MAJOR`` (the upper bound ~=
-# would give); at or above the floor the normal pin is kept.
+# version below the floor is pinned to ``>=FLOOR,<NEXT_MAJOR``; at or above the floor
+# the normal pin is kept. TRUST_STORES packages are the exception (see below).
 #
 # grpcio 1.84.1 requires Python >= 3.10. No Python 3.9 environment pins grpcio today.
 # certifi 2026.10.19 is the first release without emSign ECC Root CA - G3. 2026.10.23
@@ -112,6 +113,12 @@ SECURITY_FLOOR = {"grpcio": "1.84.1", "certifi": "2026.10.23"}
 # version stay resolvable. grpcio 1.84.1 requires typing-extensions~=4.12, and DBR
 # 13.3 to 16.4 and serverless-v1 to v3 list typing-extensions 4.3 to 4.11.
 FLOOR_DEPENDENCIES = {"typing-extensions": "4.12"}
+
+# CA bundles, pinned to ``>=max(VERSION, FLOOR)`` with no upper bound. A newer bundle is
+# always at least as safe, and certifi is calendar-versioned, so <NEXT_MAJOR would shut
+# out every release from the next January and ~= every release from the next month,
+# including later root removals.
+TRUST_STORES = {"certifi"}
 
 
 def _release(version):
@@ -152,10 +159,16 @@ def req(name, version):
     A package in ``SECURITY_FLOOR`` or ``FLOOR_DEPENDENCIES`` whose version is below
     its floor is rendered as ``>=FLOOR,<NEXT_MAJOR`` (``grpcio 1.60.0`` ->
     ``grpcio>=1.84.1,<2``, ``typing-extensions 4.4.0`` -> ``typing-extensions>=4.12,<5``).
+    A ``TRUST_STORES`` package is rendered as ``>=max(VERSION, FLOOR)`` with no upper
+    bound (``certifi 2021.10.8`` -> ``certifi>=2026.10.23``, ``certifi 2026.11.20`` ->
+    ``certifi>=2026.11.20``).
     """
     version = version.split("+", 1)[0]
     floor = SECURITY_FLOOR.get(name) or FLOOR_DEPENDENCIES.get(name)
-    if floor and _release(version) < _release(floor):
+    below_floor = bool(floor) and _release(version) < _release(floor)
+    if name in TRUST_STORES:
+        return f"{name}>={floor if below_floor else version}"
+    if below_floor:
         return f"{name}>={floor},<{_release(floor)[0] + 1}"
     if name in CONNECT_GOVERNED:
         version = ".".join(version.split(".")[:2])
