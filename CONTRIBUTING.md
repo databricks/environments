@@ -15,7 +15,8 @@ in question.
 ## How this repo is maintained
 
 The `python/` artifacts (`pyproject.toml` / `constraints.txt`) are **generated,
-not hand-written**. A scheduled GitHub Action (`.github/workflows/sync.yml`) runs
+not hand-written**, except the [hand-maintained folders](#hand-maintained-folders)
+below. A scheduled GitHub Action (`.github/workflows/sync.yml`) runs
 `.github/scripts/sync.py` to regenerate every environment from the Databricks
 release notes, reconciles the result against what's committed, and **opens a PR**
 when an environment drifts or a new version appears. A maintainer reviews and
@@ -23,7 +24,9 @@ merges that PR.
 
 **Please do not hand-edit files under `python/`** — changes there will be
 overwritten by the next sync. If a generated artifact is wrong, the fix belongs
-in the generator, not the output.
+in the generator, not the output. The one exception is the
+[hand-maintained folders](#hand-maintained-folders) below, which sync no longer
+writes.
 
 ## Making a change
 
@@ -55,10 +58,37 @@ Use `--check` to verify your change produces the expected tree, and `--manifest`
 to compare two trees byte-for-byte (regenerate on a fresh checkout, then diff the
 manifests to confirm reproducibility).
 
+## Hand-maintained folders
+
+Some folders are published but no longer generated: end-of-support lines and the
+DBR 18 umbrella. They are listed in `HAND_MAINTAINED` in `.github/scripts/sync.py`
+(the [README](README.md#hand-maintained-folders) says why each is there). `sync.py`
+does not write them, and `sync.py --check` does not report drift in them. It does
+fail when the list is out of date, for example when a line reaches end of support
+and sync stops writing its folders. Then add those folders to `HAND_MAINTAINED` and
+to the README list.
+
+If your generator change alters a pin in every environment that lists the package
+(for example a new `SECURITY_FLOOR` entry), update these folders too:
+
+1. Regenerate with `python .github/scripts/sync.py`, and note the line it changed
+   in the generated folders.
+2. Make the same change in both `pyproject.toml` and `constraints.txt` of each
+   hand-maintained folder that lists the package. Use the line `req()` in
+   `.github/scripts/envgen.py` renders for the runtime's listed version, so it
+   matches what the generator would write. A folder whose pin a floor already
+   replaced no longer shows that version. Find it in the folder's history
+   (`git log -p -- python/dbr/<folder>/constraints.txt`) or on the runtime's
+   end-of-support release-notes page.
+3. Search for the old line (`rg '<old line>' python`) to confirm no folder still
+   has it, and say in the PR which hand-maintained folders you edited.
+
 ## Opening a pull request
 
 1. Make your change to the generator (or docs) and regenerate any affected
    artifacts with `python .github/scripts/sync.py`.
-2. Confirm `python .github/scripts/sync.py --check` is clean.
+2. Confirm `python .github/scripts/sync.py --check` is clean. It does not cover the
+   [hand-maintained folders](#hand-maintained-folders), so if your change should
+   reach them, update them as described above.
 3. Open a pull request against `main`. CI and a maintainer review are required
    before merge.

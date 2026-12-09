@@ -1,4 +1,5 @@
 """Unit tests for sync.py page-parsing (run: python -m unittest test_sync)."""
+import os
 import unittest
 from unittest import mock
 
@@ -464,6 +465,45 @@ class SyncDbrEosTest(unittest.TestCase):
             sync.sync_dbr_eos()
         self.assertEqual(writes, [])
 
+
+
+class UnwrittenFoldersTest(unittest.TestCase):
+    """A committed folder that sync no longer writes must be listed in HAND_MAINTAINED,
+    so a line that reaches end of support is noticed by --check instead of going stale."""
+
+    def _run(self, committed, written, hand):
+        ls = "".join(f"python/{d}/constraints.txt\npython/{d}/pyproject.toml\n" for d in committed)
+        with mock.patch.object(sync, "git", return_value=ls), \
+                mock.patch.object(sync, "HAND_MAINTAINED", hand):
+            return sync.unwritten_folders(set(written))
+
+    def test_clean_when_every_folder_is_written_or_hand_maintained(self):
+        self.assertEqual(
+            self._run(["dbr/17.3.x-scala2.13", "dbr/13.3.x-scala2.12"],
+                      ["dbr/17.3.x-scala2.13"], ["dbr/13.3.x-scala2.12"]),
+            ([], [], []))
+
+    def test_reports_committed_folder_neither_written_nor_listed(self):
+        # e.g. 14.3 reaches end of support: sync stops writing it, its folder stays.
+        unlisted, _, _ = self._run(["dbr/14.3.x-scala2.12", "dbr/17.3.x-scala2.13"],
+                                   ["dbr/17.3.x-scala2.13"], [])
+        self.assertEqual(unlisted, ["dbr/14.3.x-scala2.12"])
+
+    def test_reports_listed_folder_that_sync_writes_again(self):
+        _, regenerated, _ = self._run(["dbr/18.x-scala2.13"], ["dbr/18.x-scala2.13"],
+                                      ["dbr/18.x-scala2.13"])
+        self.assertEqual(regenerated, ["dbr/18.x-scala2.13"])
+
+    def test_reports_listed_folder_that_is_not_committed(self):
+        _, _, missing = self._run([], [], ["dbr/13.3.x-scala2.12"])
+        self.assertEqual(missing, ["dbr/13.3.x-scala2.12"])
+
+    def test_every_hand_maintained_entry_is_a_committed_folder(self):
+        # Guards the list against typos: every entry must be a committed folder.
+        committed = {os.path.dirname(p)[len("python/"):]
+                     for p in sync.git("ls-files", "python/").splitlines()
+                     if p.endswith("/constraints.txt")}
+        self.assertEqual(sorted(set(sync.HAND_MAINTAINED) - committed), [])
 
 if __name__ == "__main__":
     unittest.main()
