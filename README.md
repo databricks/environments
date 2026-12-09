@@ -105,28 +105,11 @@ The exact lists live in `DROP` / `DROP_PREFIX` / `DROP_BY_ENV`, `SECURITY_FLOOR`
 ## How it stays in sync
 
 A scheduled GitHub Action (`.github/workflows/sync.yml`) is the only mechanism that
-maintains this repo. Weekly (and on-demand via *Run workflow*) it runs `.github/scripts/sync.py`
+maintains this repo, except for the [hand-maintained folders](#hand-maintained-folders). Weekly (and on-demand via *Run workflow*) it runs `.github/scripts/sync.py`
 to regenerate every environment from the release notes, reconciles against what's
 committed, and **opens a PR** when an environment drifts or a new version appears. A
 maintainer reviews and merges that PR — the deliberate human gate, since docs parsing
 is best-effort. Apart from the folders below, nobody hand-edits the `python/` artifacts.
-
-### Hand-maintained folders
-
-`sync.py` only writes folders; it never deletes or checks one it no longer generates.
-These 15 folders are still published but no longer generated, so `sync.py` neither
-updates them nor reports drift in them:
-
-- `dbr/13.3.x-scala2.12`, `dbr/13.3.x-cpu-ml-scala2.12`, `dbr/13.3.x-gpu-ml-scala2.12`
-  — DBR 13.3 is end-of-support and not in `DBR_EOS_PUBLISH`.
-- `dbr/18.0.x-*`, `dbr/18.1.x-*`, `dbr/18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
-  `gpu-ml-scala2.13` each) — their release-notes pages are marked end-of-support.
-- `dbr/18.x-scala2.13`, `dbr/18.x-cpu-ml-scala2.13`, `dbr/18.x-gpu-ml-scala2.13` — the
-  umbrella is generated from the newest live 18 point release, and none is live.
-
-When a generator change should reach every environment (for example a new
-`SECURITY_FLOOR` entry), apply it to these folders by hand. See
-[CONTRIBUTING.md](CONTRIBUTING.md#hand-maintained-folders) for the steps.
 
 `.github/scripts/sync.py` does the regeneration + reconciliation:
 
@@ -181,6 +164,27 @@ manifest against this one.
 This docs-parsing sync is an **interim** mechanism; the durable plan is for the
 runtime/environments build pipeline to publish these files directly. See the design
 doc for the full rationale.
+
+### Hand-maintained folders
+
+`sync.py` only writes folders; it never deletes one it no longer generates. These 15
+folders are still published but no longer generated, so `sync.py` does not update them
+or report drift in them:
+
+- `dbr/13.3.x-scala2.12`, `dbr/13.3.x-cpu-ml-scala2.12`, `dbr/13.3.x-gpu-ml-scala2.12`
+  — DBR 13.3 is end-of-support and not in `DBR_EOS_PUBLISH`.
+- `dbr/18.0.x-*`, `dbr/18.1.x-*`, `dbr/18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
+  `gpu-ml-scala2.13` each) — their release-notes pages are marked end-of-support.
+- `dbr/18.x-scala2.13`, `dbr/18.x-cpu-ml-scala2.13`, `dbr/18.x-gpu-ml-scala2.13` — the
+  umbrella is generated from the newest live 18 point release, and none is live.
+
+The list is `HAND_MAINTAINED` in `.github/scripts/sync.py`. `sync.py --check` fails if a
+committed folder was neither generated nor listed there (for example when another line
+reaches end of support), or if a listed folder is generated again or no longer exists.
+
+When a generator change should reach every environment (for example a new
+`SECURITY_FLOOR` entry), apply it to these folders by hand. See
+[CONTRIBUTING.md](CONTRIBUTING.md#hand-maintained-folders) for the steps.
 
 ## Status
 

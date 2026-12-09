@@ -15,7 +15,8 @@ in question.
 ## How this repo is maintained
 
 The `python/` artifacts (`pyproject.toml` / `constraints.txt`) are **generated,
-not hand-written**. A scheduled GitHub Action (`.github/workflows/sync.yml`) runs
+not hand-written**, except the [hand-maintained folders](#hand-maintained-folders)
+below. A scheduled GitHub Action (`.github/workflows/sync.yml`) runs
 `.github/scripts/sync.py` to regenerate every environment from the Databricks
 release notes, reconciles the result against what's committed, and **opens a PR**
 when an environment drifts or a new version appears. A maintainer reviews and
@@ -59,14 +60,13 @@ manifests to confirm reproducibility).
 
 ## Hand-maintained folders
 
-These 15 folders are published but no longer generated (end-of-support lines and
-the DBR 18 umbrella; see the [README](README.md#hand-maintained-folders) for why).
-`sync.py` does not write them, and `sync.py --check` does not report drift in them:
-
-- `python/dbr/13.3.x-scala2.12`, `13.3.x-cpu-ml-scala2.12`, `13.3.x-gpu-ml-scala2.12`
-- `python/dbr/18.0.x-*`, `18.1.x-*`, `18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
-  `gpu-ml-scala2.13` each)
-- `python/dbr/18.x-scala2.13`, `18.x-cpu-ml-scala2.13`, `18.x-gpu-ml-scala2.13`
+Some folders are published but no longer generated: end-of-support lines and the
+DBR 18 umbrella. They are listed in `HAND_MAINTAINED` in `.github/scripts/sync.py`
+(the [README](README.md#hand-maintained-folders) says why each is there). `sync.py`
+does not write them, and `sync.py --check` does not report drift in them. It does
+fail when the list is out of date, for example when a line reaches end of support
+and sync stops writing its folders. Then add those folders to `HAND_MAINTAINED` and
+to the README list.
 
 If your generator change alters a pin in every environment that lists the package
 (for example a new `SECURITY_FLOOR` entry), update these folders too:
@@ -74,11 +74,14 @@ If your generator change alters a pin in every environment that lists the packag
 1. Regenerate with `python .github/scripts/sync.py`, and note the line it changed
    in the generated folders.
 2. Make the same change in both `pyproject.toml` and `constraints.txt` of each
-   folder above that lists the package. Use the line `req()` in
-   `.github/scripts/envgen.py` renders for that folder's version, so it matches
-   what the generator would write.
-3. Search for the old line (for example `rg 'certifi~=' python`) to confirm no
-   folder still has it, and say in the PR which hand-maintained folders you edited.
+   hand-maintained folder that lists the package. Use the line `req()` in
+   `.github/scripts/envgen.py` renders for the runtime's listed version, so it
+   matches what the generator would write. A folder whose pin a floor already
+   replaced no longer shows that version. Find it in the folder's history
+   (`git log -p -- python/dbr/<folder>/constraints.txt`) or on the runtime's
+   end-of-support release-notes page.
+3. Search for the old line (`rg '<old line>' python`) to confirm no folder still
+   has it, and say in the PR which hand-maintained folders you edited.
 
 ## Opening a pull request
 

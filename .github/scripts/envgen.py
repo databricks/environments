@@ -14,8 +14,9 @@ a developer machine:
                          patch line. See ``req`` (CONNECT_GOVERNED) / issues #16,#19,#20.
   * Security floors    - a package whose runtime version is below its minimum safe
                          version is pinned to ``>=FLOOR,<NEXT_MAJOR`` instead. A
-                         CA bundle (TRUST_STORES) is pinned to ``>=VERSION`` with
-                         no upper bound. See SECURITY_FLOOR.
+                         CA bundle (TRUST_STORES) is pinned to
+                         ``>=max(VERSION, FLOOR)`` with no upper bound. See
+                         SECURITY_FLOOR.
   * databricks-connect - pinned to ``~=MAJOR.MINOR.0`` and emitted into
                          ``[dependency-groups].dev`` of the pyproject (installed by
                          default under uv); omitted from constraints.txt so the pip
