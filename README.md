@@ -129,7 +129,7 @@ is best-effort. Apart from the folders below, nobody hand-edits the `python/` ar
   bare-major umbrella folder whose packages come from the latest live point release. If no
   point release is live, the umbrella folder comes from the live bare-major page. The
   [maintenance updates](https://docs.databricks.com/aws/en/release-notes/runtime/maintenance-updates)
-  override packages and Python versions for the listed LTS lines. A point-release folder
+  override package versions for the listed LTS lines. A point-release folder
   pins `databricks-connect` to its exact minor (`18.2.x` → `~=18.2.0`),
   but the umbrella tracks the whole major line like a serverless major (`18.x` → `~=18.0`),
   so a cluster addressing the line by its bare major resolves the newest `databricks-connect`

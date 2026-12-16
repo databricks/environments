@@ -1,4 +1,6 @@
 """Unit tests for sync.py page-parsing (run: python -m unittest test_sync)."""
+import contextlib
+import io
 import os
 import unittest
 from unittest import mock
@@ -134,41 +136,67 @@ def _fake_fetch_opt(pages):
 
 
 class MaintenanceUpdatesTest(unittest.TestCase):
-    def test_parses_dated_changes_and_python_per_runtime(self):
+    def test_parses_dated_changes_per_runtime(self):
         html = '''
-        <h3 id=databricks-runtime-18-lts>Databricks Runtime<!-- --> 18 LTS<a href=#x>&#8203;</a></h3>
+        <h3>Databricks Runtime<!-- --> 18 LTS<a href=#x>&#8203;</a></h3>
         <ul><li><p>November 10, 2026</p><ul><li>Updated Python libraries:<!-- -->
         <ul><li>hf-xet from 1.0.0 to 1.3.2</li><li>Added tzdata 2026.5</li>
         <li>Removed old-pkg 1.0</li></ul></li></ul></li>
-        <li><p>October 23, 2026</p><ul><li>Updated Python libraries:
+        <li>October 23, 2026<!-- --><ul><li>Updated Python libraries:
         <ul><li>hf_xet from 0.9.0 to 1.0.0</li><li>only-ml from 1.0 to 2.0</li></ul>
         </li></ul></li></ul>
-        <h3 id=databricks-runtime-154-lts>Databricks Runtime<!-- --> 15.4 LTS</h3>
-        <ul><li><p>February 2, 2026</p><ul><li>The default Python version is updated to
-        Python 3.11.11 from Python 3.11.0rc1.</li><li>Updated Python libraries:
-        <ul><li>cryptography from 3.4.8, 41.0.3 to 41.0.3</li></ul></li></ul></li></ul>
-        <h3>Databricks Runtime 14.3 LTS</h3>
-        <li><p>February 99, 2026</p><ul><li>Updated Python libraries:
-        <ul><li>bad from 1.0 to 2.0</li></ul></li></ul></li>
+        <h3>Databricks Runtime 15.4 LTS</h3>
+        <li><p>February 2, 2026</p><ul><li>Updated Python libraries:
+        <ul><li>cryptography from 3.4.8, 41.0.3 to 41.0.3</li></ul></li></ul></li>
+        <h3>Databricks Runtime 15.4 LTS for Machine Learning</h3>
+        <li><p>February 3, 2026</p><ul><li>Updated Python libraries:
+        <ul><li>cryptography from 41.0.3 to 99.0.0</li></ul></li></ul></li>
         '''
         updates = sync.maintenance_updates(html)
-        pkgs, python = sync.apply_maintenance(
-            {"hf-xet": "0.9.0", "old-pkg": "1.0"}, "3.12.3", "18", updates)
+        pkgs = sync.apply_maintenance(
+            {"hf-xet": "0.9.0", "old-pkg": "1.0"}, _titled_page("Databricks Runtime 18 LTS"), updates)
         self.assertEqual(pkgs, {"hf-xet": "1.3.2", "tzdata": "2026.5"})
-        self.assertEqual(python, "3.12.3")
-        pkgs, python = sync.apply_maintenance(
-            {"cryptography": "3.4.8"}, "3.11.0", "15.4", updates)
+        pkgs = sync.apply_maintenance(
+            {"cryptography": "3.4.8"}, _titled_page("Databricks Runtime 15.4 LTS"), updates)
         self.assertEqual(pkgs, {"cryptography": "41.0.3"})
-        self.assertEqual(python, "3.11.11")
-        self.assertEqual(updates["14.3"], ([], None))
+
+    def test_rejects_unmatched_updates_and_does_not_capture_java_list(self):
+        cases = (
+            ("<li>Python libraries changed: strange-item</li>", "strange-item"),
+            ("<li>Updated Python libraries:<ul><li>pytz from 1.0 to 2.0</li>"
+             "<li>odd-package upgraded</li></ul></li>", "odd-package upgraded"),
+            ("<li>Updated Python libraries: no list</li>"
+             "<li>Updated Java libraries:<ul><li>java from 1.0 to 2.0</li></ul></li>", "no list"),
+        )
+        for content, expected in cases:
+            html = ("<h3>Databricks Runtime 18 LTS</h3><li><p>November 10, 2026</p>"
+                    f"<ul>{content}</ul></li>")
+            output = io.StringIO()
+            with self.subTest(content=content), mock.patch.object(sync, "fetch_opt", return_value=html), \
+                    contextlib.redirect_stdout(output):
+                self.assertIsNone(sync.fetch_maintenance())
+            self.assertIn(expected, output.getvalue())
+
+    def test_invalid_date_fails_the_maintenance_fetch(self):
+        html = "<h3>Databricks Runtime 14.3 LTS</h3><li><p>February 99, 2026</p></li>"
+        with mock.patch.object(sync, "fetch_opt", return_value=html):
+            self.assertIsNone(sync.fetch_maintenance())
 
     def test_fetch_failure_does_not_return_an_empty_overlay(self):
-        for outcome in (None, TimeoutError("offline")):
-            with mock.patch.object(sync, "fetch_opt", side_effect=outcome if isinstance(outcome, Exception) else None,
-                                   return_value=None):
-                self.assertIsNone(sync.fetch_maintenance())
+        with mock.patch.object(sync, "fetch_opt", return_value=None):
+            self.assertIsNone(sync.fetch_maintenance())
+        with mock.patch.object(sync, "fetch_opt", side_effect=TimeoutError("offline")):
+            self.assertIsNone(sync.fetch_maintenance())
         with mock.patch.object(sync, "fetch_opt", return_value="<html>unexpected</html>"):
             self.assertIsNone(sync.fetch_maintenance())
+
+    def test_overlays_only_the_lts_page_named_by_the_section(self):
+        updates = {"18": [("update", "hf-xet", "1.3.2")]}
+        pkgs = {"hf-xet": "1.2.0"}
+        for title in ("Databricks Runtime 18.2", "Databricks Runtime 18", "Databricks Runtime 19 LTS"):
+            self.assertEqual(sync.apply_maintenance(pkgs, _titled_page(title), updates), pkgs)
+        self.assertEqual(sync.apply_maintenance(pkgs, _titled_page("Databricks Runtime 18 LTS"), updates),
+                         {"hf-xet": "1.3.2"})
 
     def test_eos_points_live_umbrella_standard_and_ml(self):
         pages = {
@@ -177,7 +205,7 @@ class MaintenanceUpdatesTest(unittest.TestCase):
             "18": _runtime_page("Databricks Runtime 18 LTS", pkgs=(("hf-xet", "1.2.0"),)),
             "18ml": _ml_page(pkgs=(("hf-xet", "1.2.0"),)),
         }
-        updates = {"18": ([("update", "hf-xet", "1.3.2")], None)}
+        updates = {"18": [("update", "hf-xet", "1.3.2")]}
         writes = []
         with mock.patch.object(sync, "discover_dbr", side_effect=lambda ml=False: ["18ml" if ml else "18"]), \
                 mock.patch.object(sync, "fetch_opt", _fake_fetch_opt(pages)), \
@@ -191,6 +219,24 @@ class MaintenanceUpdatesTest(unittest.TestCase):
         for _, pkgs, pv, dbconnect in writes:
             self.assertEqual(pkgs, {"hf-xet": "1.3.2"})
             self.assertEqual((pv, dbconnect), ("3.12.3", "18"))
+
+    def test_timeout_skips_lts_but_syncs_standard_and_ml_non_lts(self):
+        pages = {
+            "18": _runtime_page("Databricks Runtime 18 LTS"),
+            "18ml": _ml_page(),
+            "19": _runtime_page("Databricks Runtime 19"),
+            "19ml": _ml_page(),
+        }
+        writes = []
+        with mock.patch.object(sync, "fetch_opt", side_effect=TimeoutError("offline")):
+            updates = sync.fetch_maintenance()
+        with mock.patch.object(sync, "discover_dbr", side_effect=lambda ml=False: ["18ml", "19ml"] if ml else ["18", "19"]), \
+                mock.patch.object(sync, "dbr_point_releases", side_effect=lambda slug, ml: ([], slug)), \
+                mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
+                mock.patch.object(sync, "_write_env", side_effect=lambda key, *args: writes.append(key)):
+            sync.sync_dbr(updates)
+            sync.sync_dbr_ml(updates)
+        self.assertEqual(set(writes), {"19.x-scala2.13", "19.x-cpu-ml-scala2.13", "19.x-gpu-ml-scala2.13"})
 
 
 class UmbrellaMajorTest(unittest.TestCase):
@@ -409,7 +455,7 @@ class SyncDbrFolderKeyTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", counting_fetch), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append((key, dbconnect))):
-            sync.sync_dbr()
+            sync.sync_dbr({})
         # Point-release folders pin their exact minor (18.1 -> ~=18.1.0); the bare-major
         # umbrella tracks the whole major line like a serverless major (18 -> ~=18.0), so its
         # dbconnect is the bare major, not the latest point release's minor.
@@ -432,7 +478,7 @@ class SyncDbrFolderKeyTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append((key, dbconnect))):
-            sync.sync_dbr()
+            sync.sync_dbr({})
         self.assertEqual(writes, [("17.3.x-scala2.13", "17.3")])
 
     def test_umbrella_only_line_publishes_bare_major_folder_end_to_end(self):
@@ -449,7 +495,7 @@ class SyncDbrFolderKeyTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append((key, dbconnect))):
-            sync.sync_dbr()
+            sync.sync_dbr({})
         self.assertEqual(writes, [("19.x-scala2.13", "19")])
 
 
@@ -468,7 +514,7 @@ class SyncDbrMlFolderKeyTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append((key, dbconnect))):
-            sync.sync_dbr_ml()
+            sync.sync_dbr_ml({})
         # The bare-major ML umbrella folders track the whole major line (dbconnect "18" ->
         # ~=18.0), while the point-release ML folders keep their exact minor.
         self.assertEqual(
@@ -494,7 +540,7 @@ class SyncDbrEosTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append((key, dbconnect))):
-            sync.sync_dbr_eos()
+            sync.sync_dbr_eos({})
         self.assertEqual(writes, [("16.1.x-scala2.12", "16.1")])
 
     def test_rejects_a_bare_major_slug_this_path_does_not_support(self):
@@ -509,7 +555,7 @@ class SyncDbrEosTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", _fake_fetch(pages)), \
                 mock.patch.object(sync, "_write_env",
                                   lambda key, pkgs, pv, dbconnect: writes.append(key)):
-            sync.sync_dbr_eos()
+            sync.sync_dbr_eos({})
         self.assertEqual(writes, [])
 
     def test_skips_an_allowlisted_slug_whose_page_is_gone(self):
@@ -523,7 +569,7 @@ class SyncDbrEosTest(unittest.TestCase):
                 mock.patch.object(sync, "fetch", boom), \
                 mock.patch.object(sync, "_write_env",
                                   lambda *a, **k: writes.append(a)):
-            sync.sync_dbr_eos()
+            sync.sync_dbr_eos({})
         self.assertEqual(writes, [])
 
 
@@ -558,12 +604,6 @@ class UnwrittenFoldersTest(unittest.TestCase):
     def test_reports_listed_folder_that_is_not_committed(self):
         _, _, missing = self._run([], [], ["dbr/13.3.x-scala2.12"])
         self.assertEqual(missing, ["dbr/13.3.x-scala2.12"])
-
-    def test_retired_18_points_remain_listed_but_umbrella_does_not(self):
-        for variant in ("", "cpu-ml-", "gpu-ml-"):
-            self.assertNotIn(f"dbr/18.x-{variant}scala2.13", sync.HAND_MAINTAINED)
-            for minor in range(3):
-                self.assertIn(f"dbr/18.{minor}.x-{variant}scala2.13", sync.HAND_MAINTAINED)
 
     def test_every_hand_maintained_entry_is_a_committed_folder(self):
         # Guards the list against typos: every entry must be a committed folder.
