@@ -126,8 +126,11 @@ is best-effort. Apart from the folders below, nobody hand-edits the `python/` ar
   pages (`18.0`, `18.1`, …) — and a cluster addresses the line either by a specific point
   release (`18.2.x-scala2.13`) or by the bare major (`18.x-scala2.13`) depending on client
   version, so both forms are published: one folder per live point release, plus a
-  bare-major umbrella folder whose packages come from the latest live point release. A
-  point-release folder pins `databricks-connect` to its exact minor (`18.2.x` → `~=18.2.0`),
+  bare-major umbrella folder whose packages come from the latest live point release. If no
+  point release is live, the umbrella folder comes from the live bare-major page. The
+  [maintenance updates](https://docs.databricks.com/aws/en/release-notes/runtime/maintenance-updates)
+  override packages and Python versions for the listed LTS lines. A point-release folder
+  pins `databricks-connect` to its exact minor (`18.2.x` → `~=18.2.0`),
   but the umbrella tracks the whole major line like a serverless major (`18.x` → `~=18.0`),
   so a cluster addressing the line by its bare major resolves the newest `databricks-connect`
   in the major. EoS point releases are skipped, except a few pre-18 lines still requested by
@@ -167,7 +170,7 @@ doc for the full rationale.
 
 ### Hand-maintained folders
 
-`sync.py` only writes folders; it never deletes one it no longer generates. These 15
+`sync.py` only writes folders; it never deletes one it no longer generates. These 12
 folders are still published but no longer generated, so `sync.py` does not update them
 or report drift in them:
 
@@ -175,8 +178,6 @@ or report drift in them:
   — DBR 13.3 is end-of-support and not in `DBR_EOS_PUBLISH`.
 - `dbr/18.0.x-*`, `dbr/18.1.x-*`, `dbr/18.2.x-*` (`scala2.13`, `cpu-ml-scala2.13`,
   `gpu-ml-scala2.13` each) — their release-notes pages are marked end-of-support.
-- `dbr/18.x-scala2.13`, `dbr/18.x-cpu-ml-scala2.13`, `dbr/18.x-gpu-ml-scala2.13` — the
-  umbrella is generated from the newest live 18 point release, and none is live.
 
 The list is `HAND_MAINTAINED` in `.github/scripts/sync.py`. `sync.py --check` fails if a
 committed folder was neither generated nor listed there (for example when another line

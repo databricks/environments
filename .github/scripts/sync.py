@@ -9,8 +9,7 @@ discovers the available versions, downloads each list, applies the transformatio
 rules (see ``envgen``), and writes ``python/serverless/serverless-vN/{pyproject.toml,
 constraints.txt}``.
 
-DBR is a TODO: those pages list libraries inline in HTML (no downloadable file), so
-parsing is more brittle and is intentionally left as a follow-up.
+DBR library tables and maintenance updates are parsed from the release notes.
 
 Modes:
     python scripts/sync.py            # regenerate into the working tree
@@ -24,6 +23,7 @@ on ``python/`` shows changed (drift) and untracked (new version) artifacts. In
 open a PR.
 """
 import argparse
+import datetime
 import hashlib
 import html as html_lib          # aliased: functions here take an ``html`` parameter
 import os
@@ -43,6 +43,7 @@ REPO = subprocess.check_output(
 SERVERLESS_PAGE = "https://docs.databricks.com/aws/en/release-notes/serverless/environment-version/{word}"
 DBR_INDEX = "https://docs.databricks.com/aws/en/release-notes/runtime/"
 DBR_PAGE = "https://docs.databricks.com/aws/en/release-notes/runtime/{slug}"
+DBR_MAINTENANCE = DBR_PAGE.format(slug="maintenance-updates")
 DOCS_HOST = "https://docs.databricks.com"
 # Serverless version pages use spelled-out ordinals in the URL (.../environment-version/four).
 # The trailing-404 heuristic bounds discovery at the real last version; this list only
@@ -80,8 +81,6 @@ HAND_MAINTAINED = [
     "dbr/18.0.x-scala2.13", "dbr/18.0.x-cpu-ml-scala2.13", "dbr/18.0.x-gpu-ml-scala2.13",
     "dbr/18.1.x-scala2.13", "dbr/18.1.x-cpu-ml-scala2.13", "dbr/18.1.x-gpu-ml-scala2.13",
     "dbr/18.2.x-scala2.13", "dbr/18.2.x-cpu-ml-scala2.13", "dbr/18.2.x-gpu-ml-scala2.13",
-    # The umbrella is generated from the newest live 18 point release, and none is live.
-    "dbr/18.x-scala2.13", "dbr/18.x-cpu-ml-scala2.13", "dbr/18.x-gpu-ml-scala2.13",
 ]
 
 # Folders (relative to python/) written by this run, for unwritten_folders().
@@ -210,6 +209,75 @@ def table_pkgs(html, anchor_id):
              for c in re.split(r"<td[^>]*>", html[t0:t1])[1:]]
     return {envgen.norm(cells[k]): cells[k + 1]
             for k in range(0, len(cells) - 1, 2) if cells[k]}
+
+
+def maintenance_updates(html):
+    """Return dated package changes and Python versions keyed by runtime line."""
+    updates = {}
+    sections = re.split(r"(?=<h[23]\b)", html)
+    for section in sections:
+        heading = re.match(r"<h3\b[^>]*>(.*?)</h3>", section, re.S)
+        if not heading:
+            continue
+        title = html_lib.unescape(re.sub(r"<[^>]+>", "", heading.group(1)))
+        runtime = re.match(r"Databricks Runtime\s+(\d+(?:\.\d+)?)\s+LTS", title)
+        if not runtime:
+            continue
+        key = runtime.group(1)
+        entries = re.split(r"<li\b[^>]*>\s*<p>([A-Za-z]+ \d{1,2}, \d{4})</p>", section)
+        dated = []
+        for date, body in zip(entries[1::2], entries[2::2]):
+            try:
+                dated.append((datetime.datetime.strptime(date, "%B %d, %Y"), body))
+            except ValueError:
+                print(f"  ! dbr [{key}]: invalid maintenance date {date}; skipping entry")
+        changes, python_version = [], None
+        for _, body in sorted(dated, key=lambda entry: entry[0]):
+            for block in re.findall(r"Updated Python libraries:.*?<ul[^>]*>(.*?)</ul>", body, re.S | re.I):
+                for item in re.findall(r"<li\b[^>]*>(.*?)</li>", block, re.S):
+                    text = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", item)).split())
+                    match = re.fullmatch(r"([\w.-]+) from .+? to ([\w.+-]+)", text)
+                    if match:
+                        changes.append(("update", envgen.norm(match.group(1)), match.group(2)))
+                        continue
+                    match = re.fullmatch(r"(Added|Removed) ([\w.-]+) ([\w.+-]+)", text)
+                    if match:
+                        changes.append((match.group(1).lower(), envgen.norm(match.group(2)), match.group(3)))
+            text = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", body)).split())
+            match = re.search(r"default Python version is updated to Python\s+(\d+\.\d+\.\d+)", text, re.I)
+            if match:
+                python_version = match.group(1)
+        updates[key] = (changes, python_version)
+    return updates
+
+
+def fetch_maintenance():
+    try:
+        html = fetch_opt(DBR_MAINTENANCE)
+    except Exception as e:
+        print(f"  ! dbr maintenance: transient fetch error ({e}); skipping DBR sync")
+        return None
+    if html is None:
+        print("  ! dbr maintenance: page not found (404); skipping DBR sync")
+        return None
+    updates = maintenance_updates(html)
+    if not updates:
+        print("  ! dbr maintenance: no runtime sections found; skipping DBR sync")
+        return None
+    return updates
+
+
+def apply_maintenance(pkgs, python_version, key_ver, updates):
+    major = key_ver.split(".")[0]
+    key = major if int(major) >= 18 else key_ver
+    changes, updated_python = updates.get(key, ([], None))
+    pkgs = pkgs.copy()
+    for action, name, version in changes:
+        if action == "removed":
+            pkgs.pop(name, None)
+        elif action == "added" or name in pkgs:
+            pkgs[name] = version
+    return pkgs, updated_python or python_version
 
 
 def dbr_title(html):
@@ -359,9 +427,8 @@ def dbr_point_releases(index_slug, ml=False, max_minor=50, max_leading_misses=5)
     published. The umbrella comes from the newest live point release, EXCEPT when a probe
     newer than that was left indeterminate by a transient error — then umbrella_slug is None
     so a flaky run can't downgrade the umbrella, while the point-release folders it did
-    confirm are still returned. If the whole line is EoS, both are empty. If a bare major has
-    no point-release pages at all (e.g. DBR 19 today), there are no point-release folders and
-    the umbrella falls back to the umbrella page itself. Slugs are meant to be fed to dbr_meta.
+    confirm are still returned. If no point release is live, the umbrella falls back to
+    its own page when that page is live. Slugs are meant to be fed to dbr_meta.
     """
     major = _umbrella_major(index_slug)
     suffix = "ml" if ml else ""
@@ -455,13 +522,6 @@ def dbr_point_releases(index_slug, ml=False, max_minor=50, max_leading_misses=5)
         print(f"  ! dbr [{major}.x]: no live point release confirmed and a probe was "
               f"indeterminate (transient error); skipping this run")
         return [], None
-    if saw_page:
-        # Point-release pages exist but none are live — the line is fully EoS (retired).
-        # EoS lines are not published, so don't fall back to the umbrella page (which may
-        # not yet carry the EoS marker itself). Any folders already published for this line
-        # are left as-is; pruning retired lines is out of scope (sync only writes).
-        return [], None
-    # No point-release page exists at all (e.g. DBR 19 today) — fall back to the umbrella page.
     return ([], index_slug) if live_page(index_slug) == "live" else ([], None)
 
 
@@ -476,7 +536,7 @@ def _write_env(key, pkgs, python_version, dbconnect):
     WRITTEN.add(f"dbr/{key}")
 
 
-def _sync_dbr_page(slug, point_release, umbrella_major):
+def _sync_dbr_page(slug, point_release, umbrella_major, updates=None):
     """Fetch one standard runtime page and write its folder(s).
 
     A live point release publishes its own '<key_ver>.x' folder (pre-18: the whole line;
@@ -498,6 +558,7 @@ def _sync_dbr_page(slug, point_release, umbrella_major):
         print(f"  ! dbr [{slug}]: no meta / Python table; skipping")
         return
     key_ver, dbconnect_ver, scalas, python_version = meta
+    pkgs, python_version = apply_maintenance(pkgs, python_version, key_ver, updates or {})
     folder_vers = ([key_ver] if point_release else []) + ([umbrella_major] if umbrella_major else [])
     for folder_ver in folder_vers:
         # The bare-major umbrella tracks the whole major line (18 -> ~=18.0), like a
@@ -508,7 +569,7 @@ def _sync_dbr_page(slug, point_release, umbrella_major):
             _write_env(f"{folder_ver}.x-scala{scala}", pkgs, python_version, dbconnect)
 
 
-def sync_dbr():
+def sync_dbr(updates=None):
     for index_slug in discover_dbr():
         major = _umbrella_major(index_slug)
         pointrelease_slugs, umbrella_slug = dbr_point_releases(index_slug, ml=False)
@@ -518,6 +579,7 @@ def sync_dbr():
                 slug,
                 point_release=slug in pointrelease_slugs,
                 umbrella_major=major if slug == umbrella_slug else None,
+                updates=updates,
             )
 
 
@@ -555,7 +617,7 @@ def ml_variant_pkgs(ml_html, variant):
     return table_pkgs(ml_html, f"python-libraries-on-{variant}-clusters")
 
 
-def sync_dbr_ml():
+def sync_dbr_ml(updates=None):
     for index_slug in discover_dbr(ml=True):
         major = _umbrella_major(index_slug)
         pointrelease_slugs, umbrella_slug = dbr_point_releases(index_slug, ml=True)
@@ -564,10 +626,11 @@ def sync_dbr_ml():
                 slug,
                 point_release=slug in pointrelease_slugs,
                 umbrella_major=major if slug == umbrella_slug else None,
+                updates=updates,
             )
 
 
-def _sync_dbr_ml_page(slug, point_release, umbrella_major):
+def _sync_dbr_ml_page(slug, point_release, umbrella_major, updates=None):
     base = re.sub(r"-?ml$", "", slug)        # 18.2ml -> 18.2 ; 17.3lts-ml -> 17.3lts ; 19ml -> 19
     try:
         base_html = fetch(DBR_PAGE.format(slug=base))
@@ -588,12 +651,13 @@ def _sync_dbr_ml_page(slug, point_release, umbrella_major):
         if not pkgs:
             print(f"  ! dbr-ml [{slug}] {variant}: no packages found; skipping")
             continue
+        pkgs, variant_python = apply_maintenance(pkgs, python_version, key_ver, updates or {})
         for folder_ver in folder_vers:
             # Bare-major umbrella tracks the whole major line (18 -> ~=18.0); point-release
             # folders pin their exact minor. See sync_dbr for the rationale.
             dbconnect = umbrella_major if folder_ver == umbrella_major else dbconnect_ver
             for scala in scalas:
-                _write_env(f"{folder_ver}.x-{variant}-ml-scala{scala}", pkgs, python_version, dbconnect)
+                _write_env(f"{folder_ver}.x-{variant}-ml-scala{scala}", pkgs, variant_python, dbconnect)
 
 
 def git(*args):
@@ -710,12 +774,15 @@ def main():
 
     print("Discovering serverless environments from docs.databricks.com ...")
     sync_serverless()
-    print("Syncing DBR runtimes from docs.databricks.com ...")
-    sync_dbr()
+    updates = fetch_maintenance()
+    if updates is not None:
+        print("Syncing DBR runtimes from docs.databricks.com ...")
+        sync_dbr(updates)
     print("Publishing end-of-support DBR runtimes still requested by clusters ...")
     sync_dbr_eos()
-    print("Syncing DBR ML runtimes (CPU + GPU) from docs.databricks.com ...")
-    sync_dbr_ml()
+    if updates is not None:
+        print("Syncing DBR ML runtimes (CPU + GPU) from docs.databricks.com ...")
+        sync_dbr_ml(updates)
     changed = reconcile()
     stale_list = report_unwritten(WRITTEN)
 
