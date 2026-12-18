@@ -60,8 +60,8 @@ manifests to confirm reproducibility).
 
 ## Hand-maintained folders
 
-Some folders are published but no longer generated: end-of-support lines and the
-DBR 18 umbrella. They are listed in `HAND_MAINTAINED` in `.github/scripts/sync.py`
+Some folders are published but no longer generated, including end-of-support lines.
+They are listed in `HAND_MAINTAINED` in `.github/scripts/sync.py`
 (the [README](README.md#hand-maintained-folders) says why each is there). `sync.py`
 does not write them, and `sync.py --check` does not report drift in them. It does
 fail when the list is out of date, for example when a line reaches end of support
